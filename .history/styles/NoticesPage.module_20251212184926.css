@@ -1,0 +1,59 @@
+ .container {
+  max-width: 1000px;
+  margin: 0 auto;
+  padding: 24px;
+}
+
+.title {
+  font-size: 28px;
+  font-weight: 700;
+  color: var(--text-primary);
+  margin-bottom: 20px;
+}
+
+.noticesList {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 16px;
+}
+
+.noticeCard {
+  border: 1px solid var(--border-color);
+  border-radius: 12px;
+  background: var(--bg-secondary);
+  padding: 16px;
+  box-shadow: var(--shadow-sm);
+}
+
+.unread {
+  border-color: var(--accent-blue);
+}
+
+.noticeHeader {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 8px;
+}
+
+.noticeTitle {
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.noticeDate {
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.noticeMessage {
+  font-size: 14px;
+  color: var(--text-secondary);
+}
+
+@media (max-width: 768px) {
+  .container {
+    padding: 16px;
+  }
+}
