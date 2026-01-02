@@ -6,14 +6,19 @@ import { supabase } from '../../lib/supabaseClient';
 import Layout from '../../components/Layout';
 import CreateListing from '../../components/CreateListing';
 import ProtectedLayout from '../../components/ProtectedLayout';
+import { useAuth } from '../../components/AuthProvider';
 
 export default function EditPage() {
   const router = useRouter();
+  const { user, loading: authLoading } = useAuth();
   const { id } = router.query;
   const [listingData, setListingData] = useState<any>(null);
   const [loading, setLoading] = useState(true);
+  const [accessDenied, setAccessDenied] = useState(false);
 
   useEffect(() => {
+    if (authLoading) return;
+    
     if (id && typeof id === 'string') {
       const fetchListing = async () => {
         const { data, error } = await supabase
@@ -23,21 +28,39 @@ export default function EditPage() {
           .single();
         
         if (data) {
-          setListingData(data);
+          // Verifica se o usuário é o dono do anúncio
+          if (user && data.user_id !== user.id) {
+            setAccessDenied(true);
+          } else {
+            setListingData(data);
+          }
         }
         setLoading(false);
       };
       
       fetchListing();
     }
-  }, [id]);
+  }, [id, user, authLoading]);
 
-  if (loading) {
+  if (authLoading || loading) {
     return (
       <ProtectedLayout>
         <Layout>
           <div style={{ textAlign: 'center', padding: '40px', color: 'var(--text-secondary)' }}>
             Carregando...
+          </div>
+        </Layout>
+      </ProtectedLayout>
+    );
+  }
+
+  if (accessDenied) {
+    return (
+      <ProtectedLayout>
+        <Layout>
+          <div style={{ textAlign: 'center', padding: '40px', color: 'var(--accent-red)' }}>
+            <h2>Acesso Negado</h2>
+            <p>Você não tem permissão para editar este anúncio.</p>
           </div>
         </Layout>
       </ProtectedLayout>

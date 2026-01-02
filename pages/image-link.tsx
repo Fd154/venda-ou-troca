@@ -2,9 +2,12 @@
 
 import React, { useState } from 'react';
 import Layout from '../components/Layout';
+import ProtectedLayout from '../components/ProtectedLayout';
+import { useAuth } from '../components/AuthProvider';
 import { supabase } from '../lib/supabaseClient';
 
 export default function ImageLinkGeneratorPage() {
+  const { user } = useAuth();
   const [file, setFile] = useState<File | null>(null);
   const [uploading, setUploading] = useState(false);
   const [url, setUrl] = useState('');
@@ -37,7 +40,11 @@ export default function ImageLinkGeneratorPage() {
       }
       setUploading(true);
       const safeName = (file.name || 'imagem').replace(/[^a-zA-Z0-9._-]/g, '_');
-      const path = `${Date.now()}_${safeName}`;
+      
+      // Organiza por user_id se disponível
+      const path = user 
+        ? `anuncios/${user.id}/${Date.now()}_${safeName}`
+        : `${Date.now()}_${safeName}`;
       
       const { data, error } = await supabase.storage
         .from('uploads')
@@ -67,7 +74,8 @@ export default function ImageLinkGeneratorPage() {
   };
 
   return (
-    <Layout>
+    <ProtectedLayout>
+      <Layout>
       <div style={{ maxWidth: 800, margin: '0 auto', padding: 24 }}>
         <h1 style={{ fontSize: 24, fontWeight: 700, color: 'var(--text-primary)', marginBottom: 16 }}>
           Gerar link de imagem
@@ -147,6 +155,7 @@ export default function ImageLinkGeneratorPage() {
           )}
         </div>
       </div>
-    </Layout>
+      </Layout>
+    </ProtectedLayout>
   );
 }

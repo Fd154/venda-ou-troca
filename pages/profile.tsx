@@ -46,8 +46,9 @@ const ProfilePage: React.FC = () => {
         if (user) {
           query = query.eq('id', user.id);
         } else {
-          // Fallback: pega o primeiro (comportamento antigo/teste)
-          query = query.limit(1);
+          // Sem usuário, não carrega nada (ProtectedLayout vai redirecionar)
+          setLoading(false);
+          return;
         }
 
         const { data, error } = await query.maybeSingle();

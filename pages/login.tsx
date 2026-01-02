@@ -258,10 +258,24 @@ export default function LoginPage() {
             </div>
 
             <button type="submit" className={styles.submitBtn} disabled={loading}>
-              {loading ? 'Carregando...' : (isSignUp ? 'Criar Conta Grátis' : 'Entrar')}
-            </button>
-          </form>
+                {loading ? 'Carregando...' : (isSignUp ? 'Criar Conta' : 'Entrar')}
+              </button>
 
+              {!isSignUp && (
+                <div style={{ textAlign: 'center', marginTop: '12px' }}>
+                  <a 
+                    href="#"
+                    onClick={(e) => {
+                      e.preventDefault();
+                      router.push('/recuperar-senha');
+                    }}
+                    style={{ color: '#aaa', fontSize: '0.9rem', textDecoration: 'none' }}
+                  >
+                    Esqueci minha senha
+                  </a>
+                </div>
+              )}
+            </form>
           <div className={styles.footer}>
             <p>
               {isSignUp ? 'Já tem uma conta?' : 'Ainda não tem uma loja?'}

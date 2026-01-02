@@ -42,7 +42,7 @@ const Layout: React.FC<LayoutProps> = ({ children }) => {
     return isClientDomain && p === '/catalogo';
   })();
 
-  const isLoginPage = router.pathname === '/login' || router.pathname.startsWith('/login');
+  const isLoginPage = router.pathname === '/login' || router.pathname.startsWith('/login') || router.pathname === '/recuperar-senha' || router.pathname === '/atualizar-senha';
 
   useEffect(() => {
     const fetchProfile = async () => {
