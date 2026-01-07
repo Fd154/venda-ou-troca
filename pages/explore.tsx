@@ -14,79 +14,58 @@ const ExplorePage: React.FC = () => {
   const [exploreTitle, setExploreTitle] = useState('Explorar o Marketplace');
 
   const fetchListings = async () => {
-    // 1. Fetch Listings
+    // 1. Fetch Listings from listings table with Vendor Info from perfis
+    // Buscando nome_loja, display_name e username para exibir o nome correto
     const { data: listingsData, error } = await supabase
       .from('listings')
-      .select('*')
-      .eq('status', 'active')
+      .select('*, perfis(nome_loja, display_name, username, whatsapp)')
+      .in('status', ['Novo', 'Usado'])
       .order('created_at', { ascending: false });
+
+    if (error) {
+      console.error('Erro ao buscar anúncios no Explore:', error);
+    }
     
     if (listingsData) {
-      // 2. Fetch all profiles to map user_id to store info
-      // Optimization: In a real app, we would join or fetch only needed profiles. 
-      // Here we fetch all profiles for simplicity as volume is low.
-      const { data: profiles } = await supabase
-        .from('perfis')
-        .select('id, nome_loja, username, display_name');
-      
-      const profileMap = new Map();
-      if (profiles) {
-        profiles.forEach(p => {
-          if (p.id) profileMap.set(p.id, p);
-        });
-      }
-
       const formattedListings = listingsData.map((item: any) => {
-        const vendor = profileMap.get(item.user_id);
+        // Acesso direto ao objeto join
+        const vendor = item.perfis; 
+        
+        // Prioridade: nome_loja -> display_name -> username -> 'Vendedor Particular'
+        const storeName = vendor?.nome_loja || vendor?.display_name || vendor?.username || 'Vendedor Particular';
+
         return {
           id: item.id,
-          title: item.title,
-          price: item.price,
-          image: item.image,
+          title: item.titulo || item.title,
+          price: item.preco || item.price,
+          image: item.imagem_url || item.image,
           status: item.status,
           date: item.created_at,
-          clicks: item.clicks,
-          description: item.description,
-          onSale: item.on_sale,
-          previousPrice: item.previous_price,
-          discountPercent: item.discount_percent,
-          vendorName: vendor?.nome_loja || vendor?.display_name || vendor?.username || 'Loja',
-          vendorUsername: vendor?.username
+          clicks: 0,
+          description: item.descricao || item.description,
+          marca: item.marca,
+          onSale: false,
+          previousPrice: undefined,
+          discountPercent: 0,
+          vendorName: storeName,
+          vendorUsername: vendor?.username,
+          vendorWhatsapp: vendor?.whatsapp
         };
       });
       setListings(formattedListings);
     }
   };
 
-  const fetchProfileTitle = async () => {
-    const { data } = await supabase
-      .from('perfis')
-      .select('explore_title')
-      .limit(1)
-      .single();
-    
-    if (data && data.explore_title) {
-      setExploreTitle(data.explore_title);
-    }
-  };
-
   useEffect(() => {
     fetchListings();
-    fetchProfileTitle();
 
     const listingsChannel = supabase
       .channel('public:listings:active')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'listings', filter: 'status=eq.active' }, fetchListings)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'listings' }, fetchListings)
       .subscribe();
       
-    const profileChannel = supabase
-      .channel('public:perfis')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'perfis' }, fetchProfileTitle)
-      .subscribe();
-
     return () => {
       supabase.removeChannel(listingsChannel);
-      supabase.removeChannel(profileChannel);
     };
   }, []);
 
@@ -96,21 +75,10 @@ const ExplorePage: React.FC = () => {
     if (searchQuery) {
       filtered = filtered.filter(listing =>
         listing.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        listing.description?.toLowerCase().includes(searchQuery.toLowerCase())
+        listing.description?.toLowerCase().includes(searchQuery.toLowerCase()) ||
+        listing.marca?.toLowerCase().includes(searchQuery.toLowerCase())
       );
     }
-
-    const now = Date.now();
-    const twoDays = 2 * 24 * 60 * 60 * 1000;
-    filtered.sort((a, b) => {
-      const ad = new Date(a.date || 0).getTime();
-      const bd = new Date(b.date || 0).getTime();
-      const aNew = isFinite(ad) && now - ad >= 0 && now - ad <= twoDays;
-      const bNew = isFinite(bd) && now - bd >= 0 && now - bd <= twoDays;
-      if (aNew && !bNew) return -1;
-      if (!aNew && bNew) return 1;
-      return (bd || 0) - (ad || 0);
-    });
 
     setFilteredListings(filtered);
   }, [listings, searchQuery]);
@@ -128,27 +96,23 @@ const ExplorePage: React.FC = () => {
               onChange={(e) => setSearchQuery(e.target.value)}
               className={styles.searchInput}
             />
-            <div className={styles.viewToggle}>
-              <button
-                className={`${styles.viewBtn} ${viewMode === 'grid' ? styles.active : ''}`}
-                onClick={() => setViewMode('grid')}
-              >
-                ⊞
-              </button>
-              <button
-                className={`${styles.viewBtn} ${viewMode === 'list' ? styles.active : ''}`}
-                onClick={() => setViewMode('list')}
-              >
-                ☰
-              </button>
-            </div>
           </div>
-        </div>
-
-        <div className={styles.results}>
-          <p className={styles.resultsText}>
-            {filteredListings.length} resultado(s) encontrado(s)
-          </p>
+          <div className={styles.viewToggle}>
+            <button
+              className={`${styles.viewBtn} ${viewMode === 'grid' ? styles.active : ''}`}
+              onClick={() => setViewMode('grid')}
+              title="Visualização em grade"
+            >
+              ⊞
+            </button>
+            <button
+              className={`${styles.viewBtn} ${viewMode === 'list' ? styles.active : ''}`}
+              onClick={() => setViewMode('list')}
+              title="Visualização em lista"
+            >
+              ☰
+            </button>
+          </div>
         </div>
 
         <ProductListings

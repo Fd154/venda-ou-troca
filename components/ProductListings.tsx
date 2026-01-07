@@ -13,6 +13,7 @@ interface Listing {
   date: string;
   clicks: number;
   description?: string;
+  marca?: string;
   onSale?: boolean;
   previousPrice?: string;
   discountPercent?: number;
@@ -52,8 +53,10 @@ const ProductListings: React.FC<ProductListingsProps> = ({
       'sold': 'Vendido',
       'unavailable': 'Indisponível',
       'draft': 'Rascunho',
+      'Novo': 'Novo',
+      'Usado': 'Usado',
     };
-    return statusMap[status] || 'Em estoque';
+    return statusMap[status] || status;
   };
 
   return (

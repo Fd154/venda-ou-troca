@@ -63,7 +63,10 @@ const Sidebar: React.FC<SidebarProps> = ({ isOpen = true }) => {
   ];
 
   const isActive = (path: string) => {
-    return currentPath === path;
+    if (path === '/') return currentPath === '/';
+    // Mapeia rotas de edição para a aba 'Meus Anúncios'
+    if (path === '/listings' && currentPath.startsWith('/edit/')) return true;
+    return currentPath.startsWith(path);
   };
 
   const handleNavigate = (item: any) => {

@@ -21,6 +21,7 @@ interface Listing {
   onSale?: boolean;
   previousPrice?: string;
   discountPercent?: number;
+  marca?: string;
 }
 
 const ListingsPage: React.FC = () => {
@@ -36,12 +37,11 @@ const ListingsPage: React.FC = () => {
   const [showFilters, setShowFilters] = useState(false);
   const pageSize = 30;
   const [page, setPage] = useState(1);
-  const [exploreTitle, setExploreTitle] = useState('Explorar o Marketplace');
-  const [savingTitle, setSavingTitle] = useState(false);
 
   const fetchListings = async () => {
     if (!user) return;
     
+    // Agora busca da tabela 'listings'
     const { data, error } = await supabase
       .from('listings')
       .select('*')
@@ -50,39 +50,25 @@ const ListingsPage: React.FC = () => {
     if (data) {
       const formattedListings = data.map((item: any) => ({
         id: item.id,
-        title: item.title,
-        price: item.price,
-        image: item.image,
-        status: item.status,
+        title: item.titulo || item.title,
+        price: item.preco || item.price,
+        image: item.imagem_url || item.image,
+        status: item.status, // 'Novo', 'Usado', 'Rascunho'
         date: item.created_at,
-        clicks: item.clicks,
-        description: item.description,
-        onSale: item.on_sale,
-        previousPrice: item.previous_price,
-        discountPercent: item.discount_percent
+        clicks: 0, 
+        description: item.descricao || item.description,
+        marca: item.marca,
+        onSale: false,
+        previousPrice: undefined,
+        discountPercent: 0
       }));
       setListings(formattedListings);
-    }
-  };
-
-  const fetchProfileTitle = async () => {
-    if (!user) return;
-    const { data } = await supabase
-      .from('perfis')
-      .select('explore_title')
-      .eq('id', user.id)
-      .limit(1)
-      .single();
-    
-    if (data && data.explore_title) {
-      setExploreTitle(data.explore_title);
     }
   };
 
   useEffect(() => {
     if (user) {
       fetchListings();
-      fetchProfileTitle();
     }
 
     const listingsChannel = supabase
@@ -92,16 +78,8 @@ const ListingsPage: React.FC = () => {
       })
       .subscribe();
       
-    const profileChannel = supabase
-      .channel('public:perfis')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'perfis' }, (payload) => {
-         if (user) fetchProfileTitle();
-      })
-      .subscribe();
-
     return () => {
       supabase.removeChannel(listingsChannel);
-      supabase.removeChannel(profileChannel);
     };
   }, [user]);
 
@@ -117,7 +95,8 @@ const ListingsPage: React.FC = () => {
     if (debouncedQuery) {
       filtered = filtered.filter(listing =>
         listing.title.toLowerCase().includes(debouncedQuery.toLowerCase()) ||
-        listing.description?.toLowerCase().includes(debouncedQuery.toLowerCase())
+        listing.description?.toLowerCase().includes(debouncedQuery.toLowerCase()) ||
+        listing.marca?.toLowerCase().includes(debouncedQuery.toLowerCase())
       );
     }
 
@@ -135,8 +114,6 @@ const ListingsPage: React.FC = () => {
           return parseFloat(a.price) - parseFloat(b.price);
         case 'price_desc':
           return parseFloat(b.price) - parseFloat(a.price);
-        case 'clicks':
-          return (b.clicks || 0) - (a.clicks || 0);
         default:
           return 0;
       }
@@ -167,10 +144,6 @@ const ListingsPage: React.FC = () => {
         alert('Erro ao excluir classificado.');
       }
     }
-  };
-
-  const handleEdit = (id: string) => {
-    router.push(`/edit?id=${id}`);
   };
 
   const clearFilters = () => {
@@ -216,39 +189,6 @@ const ListingsPage: React.FC = () => {
                 ☰
               </button>
             </div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                <input
-                  type="text"
-                  value={exploreTitle}
-                  onChange={(e) => setExploreTitle(e.target.value)}
-                  placeholder="Título da página Explorar"
-                  className={styles.searchInput}
-                  style={{ width: 260 }}
-                />
-                <button
-                  className={styles.viewBtn}
-                  onClick={async () => {
-                    if (savingTitle) return;
-                    if (!user) return;
-                    setSavingTitle(true);
-                    try {
-                      const { error } = await supabase
-                        .from('perfis')
-                        .update({ explore_title: exploreTitle })
-                        .eq('id', user.id);
-                      
-                      if (error) throw error;
-                    } catch (err) {
-                      console.error('Erro ao salvar título:', err);
-                    } finally {
-                      setSavingTitle(false);
-                    }
-                  }}
-                  title="Salvar título"
-                >
-                  {savingTitle ? 'Salvando...' : 'Salvar título'}
-                </button>
-              </div>
             </div>
           </div>
 
@@ -271,7 +211,6 @@ const ListingsPage: React.FC = () => {
                     <option value="date">Data (mais recente)</option>
                     <option value="price_asc">Preço (menor para maior)</option>
                     <option value="price_desc">Preço (maior para menor)</option>
-                    <option value="clicks">Mais cliques</option>
                   </select>
                 </div>
                 <div className={styles.filterGroup}>
@@ -282,11 +221,9 @@ const ListingsPage: React.FC = () => {
                     className={styles.filterSelect}
                   >
                     <option value="all">Todos</option>
-                    <option value="active">Em estoque</option>
-                    <option value="pending">Pendente</option>
-                    <option value="unavailable">Indisponível</option>
-                    <option value="sold">Vendido</option>
-                    <option value="draft">Rascunho</option>
+                    <option value="Novo">Novo</option>
+                    <option value="Usado">Usado</option>
+                    <option value="Rascunho">Rascunho</option>
                   </select>
                 </div>
                 <button className={styles.clearBtn} onClick={clearFilters}>
@@ -301,7 +238,7 @@ const ListingsPage: React.FC = () => {
             {filteredListings.length} classificado(s) encontrado(s)
           </span>
           <div className={styles.statusChips}>
-            {['all', 'active', 'pending', 'sold', 'unavailable', 'draft'].map((status) => (
+            {['all', 'Novo', 'Usado', 'Rascunho'].map((status) => (
               <button
                 key={status}
                 type="button"
@@ -310,17 +247,7 @@ const ListingsPage: React.FC = () => {
                 }`}
                 onClick={() => setStatusFilter(status)}
               >
-                {status === 'all'
-                  ? 'Todos'
-                  : status === 'active'
-                  ? 'Em estoque'
-                  : status === 'pending'
-                  ? 'Pendente'
-                  : status === 'sold'
-                  ? 'Vendido'
-                  : status === 'unavailable'
-                  ? 'Indisponível'
-                  : 'Rascunho'}
+                {status === 'all' ? 'Todos' : status}
               </button>
             ))}
           </div>

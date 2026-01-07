@@ -17,6 +17,7 @@ interface ProductCardProps {
   date: string;
   clicks: number;
   description?: string;
+  marca?: string;
   onSale?: boolean;
   previousPrice?: string;
   discountPercent?: number;
@@ -28,6 +29,7 @@ interface ProductCardProps {
   messageOverlay?: string;
   vendorName?: string; // Novo: nome do vendedor para marketplace global
   vendorUsername?: string; // Novo: username para link
+  vendorWhatsapp?: string; // Novo: whatsapp do vendedor
 }
 
 const ProductCard: React.FC<ProductCardProps> = ({
@@ -50,6 +52,7 @@ const ProductCard: React.FC<ProductCardProps> = ({
   messageOverlay,
   vendorName,
   vendorUsername,
+  vendorWhatsapp,
 }) => {
   const [showMenu, setShowMenu] = useState(false);
   const [discountValue, setDiscountValue] = useState<number>(typeof discountPercent === 'number' ? discountPercent : 10);
@@ -187,21 +190,44 @@ const ProductCard: React.FC<ProductCardProps> = ({
 
   const shareUrls = () => {
     const shareText = description || title;
+    // Se tiver nome do vendedor, adiciona ao texto
+    const textWithVendor = vendorName 
+      ? `Olá ${vendorName}, vi seu anúncio "${shareText}" no Marketplace e tenho interesse.` 
+      : `Olá, vi o anúncio "${shareText}" no Marketplace e tenho interesse.`;
+
     const shareUrl = `${clientBase}/listing/${id}`;
-    const t = encodeURIComponent(shareText);
+    const t = encodeURIComponent(textWithVendor);
     const u = encodeURIComponent(shareUrl);
+    
+    // Se tiver whatsapp do vendedor, usa ele para o link 'wa' (contato direto)
+    // Se não, usa o link de compartilhamento genérico
+    const cleanPhone = vendorWhatsapp ? vendorWhatsapp.replace(/\D/g, '') : '';
+    const waLink = cleanPhone 
+      ? `https://wa.me/55${cleanPhone}?text=${t}%20${u}`
+      : `https://wa.me/?text=${t}%20${u}`;
+
     return {
-      wa: `https://wa.me/?text=${t}%20${u}`,
+      wa: waLink,
       fb: `https://www.facebook.com/sharer/sharer.php?u=${u}`,
       tg: `https://t.me/share/url?url=${u}&text=${t}`,
       ig: `https://www.instagram.com/`,
-      mail: `mailto:?subject=${encodeURIComponent('Ver este produto')}&body=${t}%0A%0A${u}`,
+      mail: `mailto:?subject=${encodeURIComponent('Interesse no anúncio')}&body=${t}%0A%0A${u}`,
       link: shareUrl,
     };
   };
 
+  const handleCardClick = (e: React.MouseEvent) => {
+    // Prevent navigation if clicking on specific interactive elements if needed, 
+    // but usually stopPropagation on those elements is better.
+    router.push(`/listing/${id}`);
+  };
+
   return (
-    <div className={`${styles.card} ${styles[viewMode]}`}>
+    <div 
+      className={`${styles.card} ${styles[viewMode]}`} 
+      onClick={handleCardClick}
+      style={{ cursor: 'pointer' }}
+    >
       <div className={styles.cardContent}>
         <div className={styles.imageContainer}>
           {messageOverlay && actionsVariant !== 'manage_only' ? (
@@ -249,18 +275,22 @@ const ProductCard: React.FC<ProductCardProps> = ({
           </div>
 
           {vendorName && (
-            <div style={{ fontSize: 12, color: '#666', marginBottom: 4, display: 'flex', alignItems: 'center', gap: 4 }}>
-              <span>Vendido por:</span>
+            <div style={{ fontSize: 13, color: 'var(--text-secondary)', marginBottom: 6, display: 'flex', alignItems: 'center', gap: 6 }}>
+              <span style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                🏠 Loja:
+              </span>
               {vendorUsername ? (
                 <a 
                   href={`/${vendorUsername}`} 
-                  onClick={(e) => e.stopPropagation()}
-                  style={{ color: 'var(--accent-color)', textDecoration: 'none', fontWeight: 500 }}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                  }}
+                  style={{ color: 'var(--accent-blue)', textDecoration: 'none', fontWeight: 600 }}
                 >
                   {vendorName}
                 </a>
               ) : (
-                <span style={{ fontWeight: 500 }}>{vendorName}</span>
+                <span style={{ fontWeight: 600, color: 'var(--text-primary)' }}>{vendorName}</span>
               )}
             </div>
           )}
@@ -292,7 +322,7 @@ const ProductCard: React.FC<ProductCardProps> = ({
       </div>
       
       {showActions && actionsVariant !== 'none' && (
-        <div className={styles.actions}>
+        <div className={styles.actions} onClick={(e) => e.stopPropagation()}>
           {(actionsVariant === 'all' || actionsVariant === 'manage_only') && (
             <>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>

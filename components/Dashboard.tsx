@@ -59,25 +59,19 @@ const Dashboard: React.FC = () => {
   }, [user]);
 
   const fetchListings = async () => {
+    if (!user) {
+      setListings([]);
+      return;
+    }
+
     const { data, error } = await supabase
       .from('listings')
-      .select('*');
+      .select('*, perfis(nome_loja, username, display_name)')
+      .eq('user_id', user.id);
     
     if (data) {
-      // Fetch all profiles to map user_id to store info
-      const { data: profiles } = await supabase
-        .from('perfis')
-        .select('id, nome_loja, username, display_name');
-      
-      const profileMap = new Map();
-      if (profiles) {
-        profiles.forEach(p => {
-          if (p.id) profileMap.set(p.id, p);
-        });
-      }
-
       const formattedListings = data.map((item: any) => {
-        const vendor = profileMap.get(item.user_id);
+        const vendor = item.perfis;
         return {
           id: item.id,
           title: item.title,

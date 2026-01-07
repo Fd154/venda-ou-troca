@@ -9,11 +9,11 @@ import { useAuth } from './AuthProvider';
 interface CreateListingProps {
   listingId?: string;
   initialData?: {
-    title: string;
-    price: string;
-    image: string;
-    description: string;
-    details?: string; // Add optional details
+    titulo: string;
+    preco: string;
+    imagem_url: string;
+    descricao: string;
+    marca: string;
     status: string;
   };
 }
@@ -22,12 +22,12 @@ const CreateListing: React.FC<CreateListingProps> = ({ listingId, initialData })
   const router = useRouter();
   const { user } = useAuth();
   const [formData, setFormData] = useState({
-    title: initialData?.title || '',
-    price: initialData?.price || '',
-    image: initialData?.image || '',
-    description: initialData?.description || '',
-    details: initialData?.details || '', // Novo campo
-    status: initialData?.status || 'active',
+    titulo: initialData?.titulo || '',
+    preco: initialData?.preco || '',
+    imagem_url: initialData?.imagem_url || '',
+    descricao: initialData?.descricao || '',
+    marca: initialData?.marca || '',
+    status: initialData?.status || 'Novo',
   });
   const [loading, setLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -40,7 +40,7 @@ const CreateListing: React.FC<CreateListingProps> = ({ listingId, initialData })
     setSuccessMessage(null);
 
     // validação mais flexível de imagem (http/https, data:, www., domínio sem protocolo)
-    const img = (formData.image || '').trim();
+    const img = (formData.imagem_url || '').trim();
     const isValid = (
       /^https?:\/\/.+/i.test(img) ||
       img.startsWith('data:image/') ||
@@ -55,16 +55,18 @@ const CreateListing: React.FC<CreateListingProps> = ({ listingId, initialData })
 
     try {
       const listingData: any = {
-        title: formData.title,
-        price: formData.price,
-        image: formData.image,
-        description: formData.description,
-        details: formData.details, // Novo campo
+        titulo: formData.titulo,
+        preco: formData.preco,
+        imagem_url: formData.imagem_url,
+        descricao: formData.descricao,
+        marca: formData.marca,
         status: overrideStatus || formData.status,
       };
 
       if (user) {
         listingData.user_id = user.id;
+      } else {
+        throw new Error('Usuário não autenticado. Faça login para criar um anúncio.');
       }
 
       if (listingId) {
@@ -75,34 +77,49 @@ const CreateListing: React.FC<CreateListingProps> = ({ listingId, initialData })
         
         if (error) throw error;
       } else {
-        const { error } = await supabase
+        const { data, error } = await supabase
           .from('listings')
-          .insert([listingData]);
+          .insert([listingData])
+          .select(); // Retorna os dados inseridos para verificação
         
         if (error) throw error;
       }
 
       setSuccessMessage(
-        overrideStatus === 'draft'
+        overrideStatus === 'Rascunho'
           ? 'Rascunho salvo com sucesso!'
           : 'Anúncio publicado com sucesso!'
       );
 
       // pequena pausa para o usuário ver a mensagem antes de redirecionar
-      if (overrideStatus !== 'draft') {
+      if (overrideStatus !== 'Rascunho') {
         setTimeout(() => {
           router.push('/listings');
         }, 800);
       }
     } catch (error: any) {
-      console.error('Erro ao salvar classificado:', error);
+      console.error('Erro detalhado (JSON):', JSON.stringify(error, null, 2));
       const msg = String(error?.message || '').toLowerCase();
+      const errorDetails = error?.details || error?.hint || '';
+      
       if (msg.includes('policy') || msg.includes('security') || msg.includes('permission')) {
         setErrorMessage(
-          'Permissão negada ao escrever em listings. Faça login como admin ou verifique as permissões.'
+          'Permissão negada. Verifique se você está logado e tem permissão.'
+        );
+      } else if (msg.includes('duplicate key') || msg.includes('unique constraint') || error.code === '23505' || error.status === 409) {
+        setErrorMessage(
+          `Erro de conflito: Parece que já existe um registro único com esses dados. (${errorDetails || error.message})`
+        );
+      } else if (msg.includes('column') || msg.includes('does not exist')) {
+        setErrorMessage(
+          `Erro de estrutura no banco de dados: ${error.message}. (Coluna inexistente?)`
+        );
+      } else if (error.status === 406) {
+        setErrorMessage(
+          `Erro 406 (Not Acceptable): O servidor não aceitou o formato da resposta. Tente novamente.`
         );
       } else {
-        setErrorMessage('Erro ao salvar classificado. Verifique sua conexão e tente novamente.');
+        setErrorMessage(`Erro ao salvar: ${error.message} ${errorDetails ? `(${errorDetails})` : ''}`);
       }
     } finally {
       setLoading(false);
@@ -137,14 +154,14 @@ const CreateListing: React.FC<CreateListingProps> = ({ listingId, initialData })
 
       <form onSubmit={handleSubmit} className={styles.form}>
         <div className={styles.formGroup}>
-          <label htmlFor="title" className={styles.label}>
+          <label htmlFor="titulo" className={styles.label}>
             Título do anúncio *
           </label>
           <input
             type="text"
-            id="title"
-            name="title"
-            value={formData.title}
+            id="titulo"
+            name="titulo"
+            value={formData.titulo}
             onChange={handleChange}
             className={styles.input}
             placeholder="Ex: Tocha Mig Handytorch 360 3 Metros Esab"
@@ -154,14 +171,14 @@ const CreateListing: React.FC<CreateListingProps> = ({ listingId, initialData })
 
         <div className={styles.formRow}>
           <div className={styles.formGroup}>
-            <label htmlFor="price" className={styles.label}>
+            <label htmlFor="preco" className={styles.label}>
               Preço (R$) *
             </label>
             <input
               type="number"
-              id="price"
-              name="price"
-              value={formData.price}
+              id="preco"
+              name="preco"
+              value={formData.preco}
               onChange={handleChange}
               className={styles.input}
               placeholder="380"
@@ -183,34 +200,47 @@ const CreateListing: React.FC<CreateListingProps> = ({ listingId, initialData })
               className={styles.select}
               required
             >
-              <option value="active">Em estoque</option>
-              <option value="pending">Pendente</option>
-              <option value="unavailable">Indisponível</option>
-              <option value="sold">Vendido</option>
-              <option value="draft">Rascunho</option>
+              <option value="Novo">Novo</option>
+              <option value="Usado">Usado</option>
             </select>
           </div>
         </div>
 
         <div className={styles.formGroup}>
-          <label htmlFor="image" className={styles.label}>
+          <label htmlFor="marca" className={styles.label}>
+            Marca *
+          </label>
+          <input
+            type="text"
+            id="marca"
+            name="marca"
+            value={formData.marca}
+            onChange={handleChange}
+            className={styles.input}
+            placeholder="Ex: Esab, Nardelli..."
+            required
+          />
+        </div>
+
+        <div className={styles.formGroup}>
+          <label htmlFor="imagem_url" className={styles.label}>
             Link da imagem *
           </label>
           <input
             type="url"
-            id="image"
-            name="image"
-            value={formData.image}
+            id="imagem_url"
+            name="imagem_url"
+            value={formData.imagem_url}
             onChange={handleChange}
             className={styles.input}
             placeholder="https://exemplo.com/imagem.jpg"
             required
           />
-      {formData.image && (
+      {formData.imagem_url && (
         <div className={styles.imagePreview}>
           <img
             src={(function(){
-              let input = (formData.image || '').trim().replace(/^['"]|['"]$/g, '');
+              let input = (formData.imagem_url || '').trim().replace(/^['"]|['"]$/g, '');
               if (!input) return '';
               const domainLike = /^[a-z0-9.-]+\.[a-z]{2,}([/:].*)?$/i;
               if (input.startsWith('www.') || domainLike.test(input)) {
@@ -254,33 +284,18 @@ const CreateListing: React.FC<CreateListingProps> = ({ listingId, initialData })
         )}
 
         <div className={styles.formGroup}>
-          <label htmlFor="description" className={styles.label}>
+          <label htmlFor="descricao" className={styles.label}>
             Descrição *
           </label>
           <textarea
-            id="description"
-            name="description"
-            value={formData.description}
+            id="descricao"
+            name="descricao"
+            value={formData.descricao}
             onChange={handleChange}
             className={styles.textarea}
             placeholder="Descreva seu produto em detalhes..."
             rows={6}
             required
-          />
-        </div>
-
-        <div className={styles.formGroup}>
-          <label htmlFor="details" className={styles.label}>
-            Especificações / Detalhes (Opcional)
-          </label>
-          <textarea
-            id="details"
-            name="details"
-            value={formData.details}
-            onChange={handleChange}
-            className={styles.textarea}
-            rows={4}
-            placeholder="Ex: Dimensões: 10x20cm, Peso: 500g, Material: Aço..."
           />
         </div>
 
@@ -290,7 +305,7 @@ const CreateListing: React.FC<CreateListingProps> = ({ listingId, initialData })
             className={styles.saveDraftBtn}
             disabled={loading}
             onClick={() => {
-              saveListing('draft');
+              saveListing('Rascunho');
             }}
           >
             Salvar como rascunho

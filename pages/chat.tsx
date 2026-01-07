@@ -4,6 +4,8 @@ import React, { useEffect, useState, useRef } from 'react';
 import { useRouter } from 'next/router';
 import { supabase } from '../lib/supabaseClient';
 import Layout from '../components/Layout';
+import { useAuth } from '../components/AuthProvider';
+import styles from '../styles/ChatPage.module.css';
 
 interface Conversation {
   id: string;
@@ -11,6 +13,11 @@ interface Conversation {
   listingTitle: string;
   customerName: string;
   status: string;
+  lastMessage?: string;
+  lastSender?: string;
+  lastTimestamp?: string;
+  listingImage?: string; // Fetched separately
+  listingPrice?: string; // Fetched separately
 }
 
 interface Message {
@@ -23,85 +30,162 @@ interface Message {
 const ChatPage: React.FC = () => {
   const router = useRouter();
   const { id } = router.query;
-  const [conversation, setConversation] = useState<Conversation | null>(null);
+  const { user } = useAuth();
+  
+  // Sidebar state
+  const [conversations, setConversations] = useState<Conversation[]>([]);
+  const [loadingConversations, setLoadingConversations] = useState(false);
+
+  // Active Chat state
+  const [activeConversation, setActiveConversation] = useState<Conversation | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
   const [newMessage, setNewMessage] = useState('');
   const [sending, setSending] = useState(false);
+  const [loadingChat, setLoadingChat] = useState(false);
   const [updatingStatus, setUpdatingStatus] = useState(false);
+  
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
 
+  // 1. Fetch Sidebar Conversations (Only if user is logged in)
   useEffect(() => {
-    if (!id || typeof id !== 'string') return;
+    const fetchSidebarConversations = async () => {
+      if (!user) return;
+      setLoadingConversations(true);
 
-    const fetchConversation = async () => {
-      const { data } = await supabase
+      // Get user's listings to find conversations about them (Seller View)
+      const { data: listings } = await supabase
+        .from('listings')
+        .select('id, imagem_url, image')
+        .eq('user_id', user.id);
+
+      if (!listings || listings.length === 0) {
+        setConversations([]);
+        setLoadingConversations(false);
+        return;
+      }
+
+      const listingMap = new Map();
+      listings.forEach(l => listingMap.set(l.id, l.imagem_url || l.image));
+      const listingIds = listings.map(l => l.id);
+
+      const { data: convData } = await supabase
         .from('conversations')
         .select('*')
-        .eq('id', id)
-        .single();
-      
-      if (data) {
-        setConversation({
-          id: data.id,
-          listingId: data.listing_id,
-          listingTitle: data.listing_title,
-          customerName: data.customer_name,
-          status: data.status,
-        });
+        .in('listing_id', listingIds)
+        .order('last_timestamp', { ascending: false });
+
+      if (convData) {
+        const formatted: Conversation[] = convData.map((item: any) => ({
+          id: item.id,
+          listingId: item.listing_id,
+          listingTitle: item.listing_title,
+          customerName: item.customer_name,
+          status: item.status,
+          lastMessage: item.last_message,
+          lastSender: item.last_sender,
+          lastTimestamp: item.last_timestamp,
+          listingImage: listingMap.get(item.listing_id)
+        }));
+        setConversations(formatted);
       }
+      setLoadingConversations(false);
     };
 
-    const fetchMessages = async () => {
-      const { data } = await supabase
-        .from('messages')
-        .select('*')
-        .eq('conversation_id', id)
-        .order('timestamp', { ascending: true });
-      
-      if (data) {
-        setMessages(data);
-      }
-    };
+    fetchSidebarConversations();
 
-    fetchConversation();
-    fetchMessages();
-
-    const conversationChannel = supabase
-      .channel(`public:conversations:${id}`)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'conversations', filter: `id=eq.${id}` }, (payload) => {
-         const data = payload.new as any;
-         if (data) {
-            setConversation(prev => prev ? ({ ...prev, status: data.status }) : null);
-         }
-      })
-      .subscribe();
-
-    const messagesChannel = supabase
-      .channel(`public:messages:${id}`)
-      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'messages', filter: `conversation_id=eq.${id}` }, (payload) => {
-        const newMessage = payload.new as Message;
-        setMessages(prev => [...prev, newMessage]);
+    // Subscribe to all conversations changes (simple refresh)
+    const channel = supabase
+      .channel('public:conversations:sidebar')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'conversations' }, () => {
+        if (user) fetchSidebarConversations();
       })
       .subscribe();
 
     return () => {
-      supabase.removeChannel(conversationChannel);
-      supabase.removeChannel(messagesChannel);
+      supabase.removeChannel(channel);
+    };
+  }, [user]);
+
+  // 2. Fetch Active Conversation & Messages
+  useEffect(() => {
+    if (!id || typeof id !== 'string') {
+      setActiveConversation(null);
+      setMessages([]);
+      return;
+    }
+
+    const fetchActiveChat = async () => {
+      setLoadingChat(true);
+      
+      // Fetch Conversation Details
+      const { data: convData } = await supabase
+        .from('conversations')
+        .select('*')
+        .eq('id', id)
+        .single();
+
+      if (convData) {
+        // Fetch Listing Details for Header
+        const { data: listingData } = await supabase
+          .from('listings')
+          .select('imagem_url, image, preco, price')
+          .eq('id', convData.listing_id)
+          .single();
+
+        setActiveConversation({
+          id: convData.id,
+          listingId: convData.listing_id,
+          listingTitle: convData.listing_title,
+          customerName: convData.customer_name,
+          status: convData.status,
+          listingImage: listingData?.imagem_url || listingData?.image,
+          listingPrice: listingData?.preco || listingData?.price
+        });
+      }
+
+      // Fetch Messages
+      const { data: msgData } = await supabase
+        .from('messages')
+        .select('*')
+        .eq('conversation_id', id)
+        .order('timestamp', { ascending: true });
+
+      if (msgData) {
+        setMessages(msgData);
+      }
+      setLoadingChat(false);
+    };
+
+    fetchActiveChat();
+
+    // Subscribe to messages for this chat
+    const msgChannel = supabase
+      .channel(`public:messages:${id}`)
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'messages', filter: `conversation_id=eq.${id}` }, (payload) => {
+        const newMsg = payload.new as Message;
+        setMessages(prev => [...prev, newMsg]);
+      })
+      .subscribe();
+
+    // Subscribe to status changes
+    const convChannel = supabase
+      .channel(`public:conversations:${id}`)
+      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'conversations', filter: `id=eq.${id}` }, (payload) => {
+        const updated = payload.new as any;
+        setActiveConversation(prev => prev ? ({ ...prev, status: updated.status }) : null);
+      })
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(msgChannel);
+      supabase.removeChannel(convChannel);
     };
   }, [id]);
 
+  // Scroll to bottom
   useEffect(() => {
-    if (messagesEndRef.current) {
-      messagesEndRef.current.scrollIntoView({ behavior: 'smooth' });
-    }
-  }, [messages.length]);
-
-  useEffect(() => {
-    if (!id || typeof id !== 'string') return;
-    const seenKey = `chat:lastSeen:${id}`;
-    const last = messages.length > 0 ? messages[messages.length - 1].timestamp : new Date().toISOString();
-    try { localStorage.setItem(seenKey, last); } catch {}
-  }, [id, messages.length]);
+    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [messages]);
 
   const handleSend = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -111,12 +195,13 @@ const ChatPage: React.FC = () => {
     const text = newMessage.trim();
     setNewMessage('');
     const timestamp = new Date().toISOString();
+    const sender = user ? 'store' : 'client'; // If logged in, assume store. Ideally check ownership.
 
     try {
       await supabase.from('messages').insert({
         conversation_id: id,
         text,
-        sender: 'store',
+        sender: 'store', // Assuming this interface is mostly for the store owner based on conversations.tsx logic
         timestamp,
       });
 
@@ -126,251 +211,188 @@ const ChatPage: React.FC = () => {
         last_timestamp: timestamp,
       }).eq('id', id);
     } catch (error) {
-      console.error('Erro ao enviar mensagem:', error);
+      console.error('Erro ao enviar:', error);
     } finally {
       setSending(false);
     }
   };
 
-  const handleCloseConversation = async () => {
+  const handleCloseReopen = async (newStatus: 'open' | 'closed') => {
     if (!id || typeof id !== 'string') return;
     setUpdatingStatus(true);
     try {
-      const timestamp = new Date().toISOString();
       await supabase.from('conversations').update({
-        status: 'closed',
-        last_timestamp: timestamp,
+        status: newStatus,
+        last_timestamp: new Date().toISOString(),
       }).eq('id', id);
-    } catch (error) {
-      console.error('Erro ao encerrar conversa:', error);
     } finally {
       setUpdatingStatus(false);
     }
   };
 
-  const handleReopenConversation = async () => {
-    if (!id || typeof id !== 'string') return;
-    setUpdatingStatus(true);
-    try {
-      const timestamp = new Date().toISOString();
-      await supabase.from('conversations').update({
-        status: 'open',
-        last_timestamp: timestamp,
-      }).eq('id', id);
-    } catch (error) {
-      console.error('Erro ao reabrir conversa:', error);
-    } finally {
-      setUpdatingStatus(false);
-    }
+  const formatTime = (dateString?: string) => {
+    if (!dateString) return '';
+    return new Date(dateString).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
   };
 
-  if (!id || typeof id !== 'string') {
-    return (
-      <Layout>
-        <p style={{ padding: 24 }}>Nenhuma conversa selecionada.</p>
-      </Layout>
-    );
-  }
-
-  if (!conversation) {
-    return (
-      <Layout>
-        <p style={{ padding: 24 }}>Carregando conversa...</p>
-      </Layout>
-    );
-  }
+  const formatDate = (dateString?: string) => {
+    if (!dateString) return '';
+    return new Date(dateString).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' });
+  };
 
   return (
     <Layout>
-      <div
-        style={{
-          maxWidth: 900,
-          margin: '0 auto',
-          display: 'flex',
-          flexDirection: 'column',
-          height: 'calc(100vh - 160px)',
-        }}
-      >
-        <div
-          style={{
-            padding: 16,
-            borderRadius: 12,
-            border: '1px solid var(--border-color)',
-            backgroundColor: 'var(--bg-secondary)',
-            marginBottom: 16,
-          }}
-        >
-          <div
-            style={{
-              display: 'flex',
-              justifyContent: 'space-between',
-              alignItems: 'center',
-              gap: 8,
-            }}
-          >
-            <div>
-              <h1 style={{ fontSize: 20, fontWeight: 700, marginBottom: 4 }}>
-                Conversa com {conversation.customerName || 'cliente'}
-              </h1>
-              <p style={{ fontSize: 14, color: 'var(--text-secondary)' }}>
-                Anúncio: {conversation.listingTitle}
-              </p>
+      <div className={`${styles.container} ${id ? styles.activeChat : ''}`}>
+        {/* Sidebar - Only show if user has conversations (Seller) */}
+        {user && (
+          <div className={styles.sidebar}>
+            <div className={styles.sidebarHeader}>
+              Minhas Conversas
             </div>
-            <span
-              style={{
-                padding: '4px 12px',
-                borderRadius: 999,
-                fontSize: 12,
-                textTransform: 'uppercase',
-                letterSpacing: 0.03,
-                backgroundColor:
-                  conversation.status === 'open'
-                    ? 'rgba(0, 200, 83, 0.12)'
-                    : 'rgba(158, 158, 158, 0.16)',
-                color: conversation.status === 'open' ? '#00c853' : '#616161',
-              }}
-            >
-              {conversation.status === 'open' ? 'Aberta' : 'Encerrada'}
-            </span>
-            <div style={{ display: 'flex', gap: 8 }}>
-              {conversation.status === 'open' ? (
-                <button
-                  type="button"
-                  onClick={handleCloseConversation}
-                  disabled={updatingStatus}
-                  style={{
-                    padding: '8px 12px',
-                    borderRadius: 8,
-                    backgroundColor: 'var(--bg-tertiary)',
-                    border: '1px solid var(--border-color)',
-                    cursor: updatingStatus ? 'not-allowed' : 'pointer',
-                  }}
-                >
-                  Encerrar
-                </button>
+            <div className={styles.conversationList}>
+              {loadingConversations ? (
+                <div style={{ padding: 20, textAlign: 'center', color: '#888' }}>Carregando...</div>
+              ) : conversations.length === 0 ? (
+                <div style={{ padding: 20, textAlign: 'center', color: '#888' }}>Nenhuma conversa iniciada.</div>
               ) : (
-                <button
-                  type="button"
-                  onClick={handleReopenConversation}
-                  disabled={updatingStatus}
-                  style={{
-                    padding: '8px 12px',
-                    borderRadius: 8,
-                    backgroundColor: 'var(--bg-tertiary)',
-                    border: '1px solid var(--border-color)',
-                    cursor: updatingStatus ? 'not-allowed' : 'pointer',
-                  }}
-                >
-                  Reabrir
-                </button>
+                conversations.map(conv => (
+                  <div 
+                    key={conv.id} 
+                    className={`${styles.conversationItem} ${conv.id === id ? styles.active : ''}`}
+                    onClick={() => router.push(`/chat?id=${conv.id}`)}
+                  >
+                    <div className={styles.avatar}>
+                      {conv.listingImage ? (
+                        <img 
+                          src={conv.listingImage} 
+                          alt="Avatar" 
+                          style={{ width: '100%', height: '100%', borderRadius: '50%', objectFit: 'cover' }} 
+                        />
+                      ) : (
+                        conv.customerName.charAt(0).toUpperCase()
+                      )}
+                    </div>
+                    <div className={styles.conversationInfo}>
+                      <div className={styles.customerName}>
+                        <span>{conv.customerName}</span>
+                        <span className={styles.timestamp}>{formatDate(conv.lastTimestamp)}</span>
+                      </div>
+                      <div className={styles.listingTitle}>{conv.listingTitle}</div>
+                      <div className={styles.lastMessage}>
+                        {conv.lastSender === 'store' ? 'Você: ' : ''}{conv.lastMessage}
+                      </div>
+                    </div>
+                  </div>
+                ))
               )}
             </div>
           </div>
-        </div>
+        )}
 
-        <div
-          style={{
-            flex: 1,
-            borderRadius: 12,
-            border: '1px solid var(--border-color)',
-            backgroundColor: 'var(--bg-secondary)',
-            padding: 16,
-            display: 'flex',
-            flexDirection: 'column',
-            gap: 8,
-            overflowY: 'auto',
-            marginBottom: 12,
-          }}
-        >
-          {messages.length === 0 ? (
-            <p style={{ color: 'var(--text-secondary)', fontSize: 14 }}>
-              Nenhuma mensagem ainda. Envie a primeira mensagem para o cliente.
-            </p>
-          ) : (
-            messages.map((message) => (
-              <div
-                key={message.id}
-                style={{
-                  alignSelf:
-                    message.sender === 'store' ? 'flex-end' : 'flex-start',
-                  maxWidth: '70%',
-                  padding: '8px 12px',
-                  borderRadius: 12,
-                  backgroundColor:
-                    message.sender === 'store'
-                      ? 'var(--accent-blue)'
-                      : 'var(--bg-primary)',
-                  color:
-                    message.sender === 'store' ? '#ffffff' : 'var(--text-primary)',
-                  fontSize: 14,
-                  marginBottom: 4,
-                }}
-              >
-                <div style={{ marginBottom: 4 }}>{message.text}</div>
-                <div
-                  style={{
-                    fontSize: 11,
-                    opacity: 0.8,
-                    textAlign: 'right',
-                  }}
-                >
-                  {new Date(message.timestamp).toLocaleTimeString('pt-BR', {
-                    hour: '2-digit',
-                    minute: '2-digit',
-                  })}
+        {/* Chat Area */}
+        {activeConversation ? (
+          <div className={styles.chatArea}>
+            {/* Header */}
+            <div className={styles.chatHeader}>
+              <div style={{ display: 'flex', alignItems: 'center' }}>
+                <button className={styles.backButton} onClick={() => router.push('/chat')}>
+                  <svg width="24" height="24" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+                    <path d="M19 12H5" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/>
+                    <path d="M12 19L5 12L12 5" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/>
+                  </svg>
+                </button>
+                <div className={styles.productInfo}>
+                  {activeConversation.listingImage && (
+                    <img src={activeConversation.listingImage} className={styles.productImage} alt="Produto" />
+                  )}
+                  <div className={styles.productDetails}>
+                    <span className={styles.productTitle}>{activeConversation.listingTitle}</span>
+                    <span className={styles.productPrice}>{activeConversation.listingPrice}</span>
+                  </div>
                 </div>
               </div>
-            ))
-          )}
-          <div ref={messagesEndRef} />
-        </div>
+              
+              <div className={styles.headerActions}>
+                 <button 
+                   className={styles.actionButton}
+                   onClick={() => router.push(`/listing/${activeConversation.listingId}`)}
+                 >
+                   Ver anúncio
+                 </button>
+                 {activeConversation.status === 'open' ? (
+                   <button 
+                     className={styles.actionButton} 
+                     onClick={() => handleCloseReopen('closed')}
+                     disabled={updatingStatus}
+                   >
+                     Encerrar
+                   </button>
+                 ) : (
+                   <button 
+                     className={styles.actionButton}
+                     onClick={() => handleCloseReopen('open')}
+                     disabled={updatingStatus}
+                   >
+                     Reabrir
+                   </button>
+                 )}
+              </div>
+            </div>
 
-        <form
-          onSubmit={handleSend}
-          style={{
-            display: 'flex',
-            gap: 8,
-            alignItems: 'center',
-          }}
-        >
-          <input
-            type="text"
-            placeholder="Digite sua mensagem..."
-            value={newMessage}
-            onChange={(e) => setNewMessage(e.target.value)}
-            style={{
-              flex: 1,
-              padding: '10px 14px',
-              borderRadius: 999,
-              border: '1px solid var(--border-color)',
-              backgroundColor: 'var(--bg-secondary)',
-              color: 'var(--text-primary)',
-              fontSize: 14,
-            }}
-          />
-          <button
-            type="submit"
-            disabled={sending || !newMessage.trim()}
-            style={{
-              padding: '10px 20px',
-              borderRadius: 999,
-              backgroundColor: 'var(--accent-blue)',
-              color: '#ffffff',
-              fontSize: 14,
-              fontWeight: 600,
-              opacity: sending || !newMessage.trim() ? 0.6 : 1,
-              cursor:
-                sending || !newMessage.trim() ? 'not-allowed' : 'pointer',
-            }}
-          >
-            Enviar
-          </button>
-        </form>
+            {/* Messages */}
+            <div className={styles.messagesContainer}>
+              {messages.map(msg => (
+                <div 
+                  key={msg.id} 
+                  className={`${styles.messageBubble} ${msg.sender === 'store' ? styles.messageSent : styles.messageReceived}`}
+                >
+                  {msg.text}
+                  <div className={styles.messageTime}>{formatTime(msg.timestamp)}</div>
+                </div>
+              ))}
+              <div ref={messagesEndRef} />
+            </div>
+
+            {/* Input */}
+            <form className={styles.inputArea} onSubmit={handleSend}>
+              <input 
+                type="text" 
+                className={styles.inputField} 
+                placeholder="Digite sua mensagem..." 
+                value={newMessage}
+                onChange={(e) => setNewMessage(e.target.value)}
+              />
+              <button 
+                type="submit" 
+                className={styles.sendButton}
+                disabled={!newMessage.trim() || sending}
+              >
+                {/* Send Icon (SVG) */}
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+                  <path d="M22 2L11 13" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/>
+                  <path d="M22 2L15 22L11 13L2 9L22 2Z" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/>
+                </svg>
+              </button>
+            </form>
+          </div>
+        ) : (
+          <div className={styles.emptyState}>
+            {user ? (
+               <>
+                 <svg width="64" height="64" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1" style={{ marginBottom: 16 }}>
+                   <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+                 </svg>
+                 <h2>Selecione uma conversa</h2>
+                 <p>Escolha um cliente na lista ao lado para iniciar o atendimento.</p>
+               </>
+            ) : (
+              <p>Faça login para ver suas conversas ou inicie uma nova conversa a partir de um anúncio.</p>
+            )}
+          </div>
+        )}
       </div>
     </Layout>
   );
 };
 
 export default ChatPage;
-
-
